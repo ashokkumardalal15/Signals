@@ -25,3 +25,7 @@ _ide_helper.php
 Homestead.json
 Homestead.yaml
 Thumbs.db
+
+# Database dumps stay on this PC only (not on GitHub)
+/database/sql/*.sql
+*.sql.gz

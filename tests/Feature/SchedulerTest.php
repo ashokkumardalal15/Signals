@@ -37,8 +37,18 @@ class SchedulerTest extends TestCase
         $this->assertContains('market-intraday-indices', $due('2026-12-11 15:30:00'));
         $this->assertNotContains('market-intraday-indices', $due('2026-12-11 09:14:00'));
         $this->assertNotContains('market-intraday-indices', $due('2026-12-11 15:31:00'));
-        $this->assertSame([], $due('2026-12-12 11:00:00')); // Saturday
+        $this->assertSame([], array_values(array_filter($due('2026-12-12 11:00:00'), fn ($d) => str_starts_with((string) $d, 'market-')))); // Saturday: no market jobs
+        $this->assertContains('news-fetch', $due('2026-12-12 11:00:00')); // news runs every day
         $this->assertContains('market-post-close-fii_dii', $due('2026-12-11 18:30:00'));
+        $this->assertContains('market-post-close-events', $due('2026-12-11 18:30:00'));
+        $this->assertContains('market-pre-open-gift_nifty', $due('2026-12-11 08:45:00'));
+        $this->assertContains('market-intraday-activity', $due('2026-12-11 10:00:00'));
+        $this->assertContains('watch-mail', $due('2026-12-11 16:00:00'));      // Friday 4 pm
+        $this->assertContains('outlook-track', $due('2026-12-11 15:35:00'));
+        $this->assertContains('outlook-score', $due('2026-12-11 15:05:00'));
+        $this->assertNotContains('outlook-track', $due('2026-12-12 15:35:00')); // Saturday
+        $this->assertNotContains('watch-mail', $due('2026-12-11 16:01:00'));
+        $this->assertNotContains('watch-mail', $due('2026-12-12 16:00:00'));   // Saturday
     }
 
     public function test_job_stores_snapshot(): void

@@ -86,7 +86,7 @@ return [
     | UI languages offered by the language switch (code => label).
     | Hinglish strings live in lang/hinglish.json.
     */
-    'available_locales' => ['en' => 'English', 'hinglish' => 'Hinglish'],
+    'available_locales' => ['en' => 'English', 'hinglish' => 'Hinglish', 'hi' => 'हिंदी'],
 
     'faker_locale' => env('APP_FAKER_LOCALE', 'en_US'),
 

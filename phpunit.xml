@@ -31,6 +31,8 @@
         <env name="KITE_API_KEY" value=""/>
         <env name="KITE_ACCESS_TOKEN" value=""/>
         <env name="MARKET_HTTP_RETRIES" value="0"/>
+        <env name="NEWS_TRANSLATE" value="false"/>
+        <env name="NEWS_TRANSLATE_URL" value="https://translate.test/translate_a/single"/>
         <env name="DB_URL" value=""/>
         <env name="MAIL_MAILER" value="array"/>
         <env name="QUEUE_CONNECTION" value="sync"/>

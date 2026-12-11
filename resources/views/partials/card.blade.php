@@ -2,6 +2,7 @@
     $spans = [
         'indices' => 'span-12', 'gift_nifty' => 'span-3', 'india_vix' => 'span-3', 'futures_premium' => 'span-6',
         'option_chain_nifty' => 'span-6', 'option_chain_banknifty' => 'span-6',
+        'movers' => 'span-12', 'oi_buildup' => 'span-12', 'activity' => 'span-12', 'events' => 'span-6', 'deals' => 'span-6',
         'fii_dii' => 'span-4', 'us_markets' => 'span-4', 'asia_markets' => 'span-4', 'commodities_fx' => 'span-12',
     ];
     $d = $block->data();

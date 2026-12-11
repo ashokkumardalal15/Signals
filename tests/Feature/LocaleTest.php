@@ -17,6 +17,8 @@ class LocaleTest extends TestCase
 
     public function test_switch_to_hinglish_and_back(): void
     {
+        // A fixed morning time, so snapshots made here never fall in the 15:00 / 15:20 backtest windows.
+        $this->travelTo(\Carbon\Carbon::parse('2026-12-10 11:00', 'Asia/Kolkata'));
         $this->from('/login')->get('/locale/hinglish')->assertRedirect('/login')->assertCookie('locale', 'hinglish');
 
         $this->get('/login')->assertOk()
@@ -46,15 +48,25 @@ class LocaleTest extends TestCase
         $this->get('/locale/fr')->assertNotFound();
     }
 
-    public function test_every_translatable_string_has_a_hinglish_translation(): void
+    public static function locales(): array
     {
-        $json = json_decode(file_get_contents(lang_path('hinglish.json')), true);
+        return ['hinglish' => ['hinglish'], 'hindi' => ['hi']];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('locales')]
+    public function test_every_translatable_string_is_translated(string $locale): void
+    {
+        $json = json_decode(file_get_contents(lang_path($locale.'.json')), true);
         $this->assertIsArray($json);
 
+        foreach (['movers', 'oi_buildup', 'events', 'deals', 'activity'] as $k) {
+            $this->assertArrayHasKey(config("market.labels.{$k}"), $json);
+        }
         $files = array_merge(
             glob(resource_path('views/**/*.blade.php')),
             glob(resource_path('views/*.blade.php')),
             glob(app_path('Http/Controllers/*.php')),
+            glob(app_path('Support/Why.php')),
         );
         $missing = [];
         foreach ($files as $file) {
@@ -67,6 +79,13 @@ class LocaleTest extends TestCase
             }
         }
 
-        $this->assertSame([], $missing, "Missing Hinglish translations:\n".implode("\n", $missing));
+        $this->assertSame([], $missing, "Missing {$locale} translations:\n".implode("\n", $missing));
+    }
+
+    public function test_hindi_locale(): void
+    {
+        $this->get('/locale/hi')->assertRedirect()->assertCookie('locale', 'hi');
+        $this->signIn();
+        $this->get('/news')->assertOk()->assertSee('lang="hi"', false)->assertSee('हिंदी');
     }
 }

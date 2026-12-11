@@ -21,8 +21,11 @@ class NseProvider extends HttpProvider
 {
     public const KEYS = [
         'indices', 'futures_premium', 'option_chain_nifty', 'option_chain_banknifty',
-        'india_vix', 'fii_dii', 'gift_nifty',
+        'india_vix', 'fii_dii', 'gift_nifty', 'movers', 'oi_buildup', 'events', 'deals', 'activity',
     ];
+
+    /** Price / open-interest combinations, as NSE and brokers name them. */
+    public const BUILDUPS = ['long_buildup', 'short_buildup', 'short_covering', 'long_unwinding'];
 
     public function name(): string
     {
@@ -44,6 +47,11 @@ class NseProvider extends HttpProvider
             'option_chain_banknifty' => $this->optionChain('BANKNIFTY'),
             'fii_dii' => $this->fiiDii(),
             'gift_nifty' => $this->giftNifty(),
+            'movers' => $this->movers(),
+            'oi_buildup' => $this->oiBuildup(),
+            'events' => $this->events(),
+            'deals' => $this->deals(),
+            'activity' => $this->activity(),
             default => throw new ProviderException("NSE does not provide '{$key}'."),
         };
     }
@@ -219,6 +227,303 @@ class NseProvider extends HttpProvider
                     'trade_date' => $m['tradeDate'] ?? null,
                 ])->values()->all(),
         ];
+    }
+
+    /** Today's top gainers / losers in NIFTY 50, Bank NIFTY and F&O stocks. */
+    protected function movers(): array
+    {
+        $g = $this->get('api/live-analysis-variations', ['index' => 'gainers']);
+        $l = $this->get('api/live-analysis-variations', ['index' => 'loosers']); // sic, NSE's spelling
+        $n = (int) config('market.watch.top', 10);
+
+        $out = [];
+        foreach (['nifty' => 'NIFTY', 'banknifty' => 'BANKNIFTY', 'fno' => 'FOSec'] as $name => $group) {
+            $out[$name] = [
+                'gainers' => $this->moverRows($g[$group]['data'] ?? [])->filter(fn ($r) => ($r['change_pct'] ?? 0) > 0)
+                    ->sortByDesc('change_pct')->take($n)->values()->all(),
+                'losers' => $this->moverRows($l[$group]['data'] ?? [])->filter(fn ($r) => ($r['change_pct'] ?? 0) < 0)
+                    ->sortBy('change_pct')->take($n)->values()->all(),
+            ];
+        }
+        if (collect($out)->flatten(1)->filter()->isEmpty()) {
+            throw new ProviderException('NSE gainers/losers were empty.');
+        }
+
+        return $out + ['exchange_time' => $g['NIFTY']['timestamp'] ?? $l['NIFTY']['timestamp'] ?? null];
+    }
+
+    protected function moverRows(array $rows): \Illuminate\Support\Collection
+    {
+        return collect($rows)->filter(fn ($r) => isset($r['symbol']))->map(fn ($r) => [
+            'symbol' => (string) $r['symbol'],
+            'ltp' => self::num($r['ltp'] ?? null),
+            'prev_close' => self::num($r['prev_price'] ?? null),
+            'open' => self::num($r['open_price'] ?? null),
+            'high' => self::num($r['high_price'] ?? null),
+            'low' => self::num($r['low_price'] ?? null),
+            'change_pct' => self::num($r['perChange'] ?? $r['net_price'] ?? null),
+            'turnover' => $r['turnover'] ?? null,
+            'ca_ex_date' => ($r['ca_ex_dt'] ?? '-') !== '-' ? $r['ca_ex_dt'] : null,
+            'ca_purpose' => ($r['ca_purpose'] ?? '-') !== '-' ? $r['ca_purpose'] : null,
+        ]);
+    }
+
+    /**
+     * Open-interest changes today: F&O stocks (OI spurts) joined with their
+     * price change where NSE lists it, plus NIFTY / BANKNIFTY option
+     * contracts with the biggest OI moves. Labels describe today only.
+     */
+    protected function oiBuildup(): array
+    {
+        $u = $this->get('api/live-analysis-oi-spurts-underlyings');
+        $c = $this->get('api/live-analysis-oi-spurts-contracts');
+        $n = (int) config('market.watch.top', 10);
+
+        // Price change by symbol from the gainers/losers lists (shared raw cache).
+        $price = [];
+        try {
+            foreach (['gainers', 'loosers'] as $t) {
+                $v = $this->get('api/live-analysis-variations', ['index' => $t]);
+                foreach (['allSec', 'FOSec', 'NIFTY', 'BANKNIFTY'] as $grp) {
+                    foreach ((array) ($v[$grp]['data'] ?? []) as $r) {
+                        if (isset($r['symbol'])) {
+                            $price[$r['symbol']] ??= self::num($r['perChange'] ?? null);
+                        }
+                    }
+                }
+            }
+        } catch (ProviderException) {
+            // OI data is still useful without prices.
+        }
+
+        $indices = ['NIFTY', 'BANKNIFTY', 'FINNIFTY', 'MIDCPNIFTY', 'NIFTYNXT50'];
+        $stocks = collect($u['data'] ?? [])->filter(fn ($r) => isset($r['symbol']) && ! in_array($r['symbol'], $indices, true))->map(function ($r) use ($price) {
+            $oiChg = (int) ($r['changeInOI'] ?? 0);
+            $pct = $price[$r['symbol']] ?? null;
+
+            return [
+                'symbol' => (string) $r['symbol'],
+                'price' => self::num($r['underlyingValue'] ?? null),
+                'change_pct' => $pct,
+                'oi' => (int) ($r['latestOI'] ?? 0),
+                'oi_change' => $oiChg,
+                'oi_change_pct' => self::num($r['avgInOI'] ?? null),
+                'buildup' => self::buildup($pct, $oiChg),
+            ];
+        });
+        if ($stocks->isEmpty()) {
+            throw new ProviderException('NSE OI spurts were empty.');
+        }
+
+        $contracts = collect($c['data'] ?? [])->flatMap(fn ($grp) => collect((array) $grp)->flatten(1))
+            ->filter(fn ($r) => is_array($r) && in_array($r['symbol'] ?? null, ['NIFTY', 'BANKNIFTY'], true) && isset($r['strikePrice']))
+            ->unique(fn ($r) => $r['identifier'] ?? json_encode($r))
+            ->map(fn ($r) => [
+                'symbol' => $r['symbol'],
+                'expiry' => $r['expiryDate'] ?? null,
+                'strike' => (float) $r['strikePrice'],
+                'type' => str_starts_with((string) ($r['optionType'] ?? ''), 'P') ? 'PE' : 'CE',
+                'ltp' => self::num($r['ltp'] ?? null),
+                'change_pct' => self::num($r['pChange'] ?? null),
+                'oi' => (int) ($r['latestOI'] ?? 0),
+                'oi_change' => (int) ($r['changeInOI'] ?? 0),
+                'oi_change_pct' => self::num($r['pChangeInOI'] ?? null),
+                'volume' => (int) ($r['volume'] ?? 0),
+                'underlying' => self::num($r['underlyingValue'] ?? null),
+                'buildup' => self::buildup(self::num($r['pChange'] ?? null), (int) ($r['changeInOI'] ?? 0)),
+            ]);
+        $per = (int) config('market.watch.options_per_group', 5);
+        $options = [];
+        foreach (['NIFTY', 'BANKNIFTY'] as $sym) {
+            foreach (self::BUILDUPS as $b) {
+                $options[$sym][$b] = $contracts->where('symbol', $sym)->where('buildup', $b)
+                    ->sortByDesc(fn ($r) => abs($r['oi_change']))->take($per)->values()->all();
+            }
+        }
+
+        return [
+            'oi_up' => $stocks->where('oi_change', '>', 0)->sortByDesc('oi_change_pct')->take($n)->values()->all(),
+            'oi_down' => $stocks->where('oi_change', '<', 0)->sortBy('oi_change_pct')->take($n)->values()->all(),
+            'counts' => collect(self::BUILDUPS)->mapWithKeys(fn ($b) => [$b => $stocks->where('buildup', $b)->count()])->all(),
+            // Every stock whose buildup is known (for the short view), and every F&O price (for next-day checks).
+            'classified' => $stocks->whereNotNull('buildup')->sortByDesc(fn ($r) => abs((float) $r['oi_change_pct']))->values()->all(),
+            'prices' => $stocks->filter(fn ($r) => $r['price'] !== null)->mapWithKeys(fn ($r) => [$r['symbol'] => $r['price']])->all(),
+            'stocks_total' => $stocks->count(),
+            'options' => $options,
+            'exchange_time' => $u['timestamp'] ?? $c['timestamp'] ?? null,
+        ];
+    }
+
+    /**
+     * Runs each part on its own so one failing NSE endpoint does not hide
+     * the others; throws only when every part failed.
+     *
+     * @param  array<string, callable>  $parts
+     */
+    protected function parts(array $parts, string $what): array
+    {
+        $out = [];
+        $errors = [];
+        foreach ($parts as $name => $fn) {
+            try {
+                $out[$name] = $fn();
+            } catch (ProviderBlockedException $e) {
+                throw $e;
+            } catch (Throwable $e) {
+                $out[$name] = null;
+                $errors[] = $name.': '.$e->getMessage();
+            }
+        }
+        if (count($errors) === count($parts)) {
+            throw new ProviderException("NSE {$what} unavailable: ".implode('; ', $errors));
+        }
+
+        return $out + ['partial_errors' => $errors];
+    }
+
+    /** Upcoming results / board meetings and recent ex-dates (corporate actions). */
+    protected function events(): array
+    {
+        $today = now(config('market.timezone'))->startOfDay();
+        $upcoming = fn ($rows) => collect($rows)->filter(fn ($r) => ($r['dt'] ?? null) && $r['dt']->gte($today));
+
+        $out = $this->parts([
+            'calendar' => fn () => $upcoming(collect($this->get('api/event-calendar'))->filter(fn ($r) => is_array($r) && isset($r['symbol']))->map(fn ($r) => [
+                'symbol' => (string) $r['symbol'], 'company' => $r['company'] ?? null, 'purpose' => trim((string) ($r['purpose'] ?? '')),
+                'date' => $r['date'] ?? null, 'dt' => $this->date((string) ($r['date'] ?? '')),
+            ]))->all(),
+            'board' => fn () => $upcoming(collect($this->get('api/corporate-board-meetings', ['index' => 'equities']))->filter(fn ($r) => is_array($r) && isset($r['bm_symbol']))->map(fn ($r) => [
+                'symbol' => (string) $r['bm_symbol'], 'company' => $r['sm_name'] ?? null,
+                'purpose' => \Illuminate\Support\Str::limit(trim((string) ($r['bm_desc'] ?? $r['bm_purpose'] ?? '')), 160),
+                'date' => $r['bm_date'] ?? null, 'dt' => $this->date((string) ($r['bm_date'] ?? '')),
+            ]))->all(),
+            'actions' => fn () => collect($this->get('api/corporates-corporateActions', ['index' => 'equities']))->filter(fn ($r) => is_array($r) && isset($r['symbol']))->map(fn ($r) => [
+                'symbol' => (string) $r['symbol'], 'company' => $r['comp'] ?? null, 'purpose' => trim((string) ($r['subject'] ?? '')),
+                'date' => $r['exDate'] ?? null, 'record_date' => ($r['recDate'] ?? '-') !== '-' ? $r['recDate'] : null,
+            ])->take(25)->values()->all(),
+        ], 'events');
+
+        // One list of upcoming events, earliest first, without duplicates.
+        $out['upcoming'] = collect(array_merge($out['calendar'] ?? [], $out['board'] ?? []))
+            ->unique(fn ($r) => $r['symbol'].'|'.$r['date'])
+            ->sortBy(fn ($r) => $r['dt']->timestamp)->take(30)
+            ->map(fn ($r) => \Illuminate\Support\Arr::except($r, 'dt'))->values()->all();
+        unset($out['calendar'], $out['board']);
+
+        return $out + ['exchange_time' => now(config('market.timezone'))->format('d-M-Y H:i:s')];
+    }
+
+    /** Bulk, block and short-selling deals reported for the last session. */
+    protected function deals(): array
+    {
+        $raw = $this->get('api/snapshot-capital-market-largedeal');
+        $n = (int) config('market.watch.top', 10);
+        $map = fn ($rows) => collect((array) $rows)->filter(fn ($r) => is_array($r) && isset($r['symbol']))->map(function ($r) {
+            $qty = (int) str_replace(',', '', (string) ($r['qty'] ?? 0));
+            $price = self::num($r['watp'] ?? null);
+
+            return [
+                'symbol' => (string) $r['symbol'], 'name' => $r['name'] ?? null, 'client' => ($r['clientName'] ?? '-') !== '-' ? $r['clientName'] : null,
+                'side' => strtoupper((string) ($r['buySell'] ?? '')) ?: null, 'qty' => $qty, 'price' => $price,
+                'value_cr' => $price !== null ? round($qty * $price / 1e7, 2) : null,
+            ];
+        });
+
+        $out = [];
+        foreach (['bulk' => 'BULK_DEALS_DATA', 'block' => 'BLOCK_DEALS_DATA', 'short' => 'SHORT_DEALS_DATA'] as $k => $field) {
+            $rows = $map($raw[$field] ?? []);
+            $out[$k] = [
+                'count' => $rows->count(),
+                'top' => $rows->sortByDesc(fn ($r) => $r['value_cr'] ?? $r['qty'] / 1e9)->take($n)->values()->all(),
+            ];
+        }
+        if (array_sum(array_column($out, 'count')) === 0 && ! isset($raw['as_on_date'])) {
+            throw new ProviderException('NSE large-deal snapshot was empty.');
+        }
+
+        return $out + ['date' => $raw['as_on_date'] ?? null, 'exchange_time' => $raw['as_on_date'] ?? null];
+    }
+
+    /** Whole-market activity today: breadth, 52-week highs/lows, volume spurts, most active, price bands. */
+    protected function activity(): array
+    {
+        $n = (int) config('market.watch.top', 10);
+        $hl = fn ($raw) => [
+            'count' => count((array) ($raw['data'] ?? [])),
+            'top' => collect((array) ($raw['data'] ?? []))->filter(fn ($r) => is_array($r) && isset($r['symbol']))
+                ->sortByDesc(fn ($r) => abs((float) self::num($r['pChange'] ?? 0)))->take($n)->map(fn ($r) => [
+                    'symbol' => (string) $r['symbol'], 'company' => $r['comapnyName'] ?? $r['companyName'] ?? null,
+                    'ltp' => self::num($r['ltp'] ?? null), 'change_pct' => self::num($r['pChange'] ?? null), 'level' => self::num($r['new52WHL'] ?? null),
+                ])->values()->all(),
+            'time' => $raw['timestamp'] ?? null,
+        ];
+
+        $out = $this->parts([
+            'breadth' => function () {
+                $c = $this->get('api/live-analysis-advance')['advance']['count'] ?? null;
+                if (! is_array($c)) {
+                    throw new ProviderException('no counts');
+                }
+
+                return ['advances' => (int) ($c['Advances'] ?? 0), 'declines' => (int) ($c['Declines'] ?? 0),
+                    'unchanged' => (int) ($c['Unchange'] ?? 0), 'total' => (int) ($c['Total'] ?? 0)];
+            },
+            'high52' => fn () => $hl($this->get('api/live-analysis-data-52weekhighstock')),
+            'low52' => fn () => $hl($this->get('api/live-analysis-data-52weeklowstock')),
+            'volume' => fn () => collect((array) ($this->get('api/live-analysis-volume-gainers')['data'] ?? []))
+                ->filter(fn ($r) => is_array($r) && isset($r['symbol']) && (self::crore($r['turnover'] ?? null) ?? 0) >= (float) config('market.watch.min_turnover_cr', 5))
+                ->sortByDesc(fn ($r) => (float) self::num($r['week1volChange'] ?? 0))->take($n)->map(fn ($r) => [
+                    'symbol' => (string) $r['symbol'], 'company' => $r['companyName'] ?? null, 'ltp' => self::num($r['ltp'] ?? null),
+                    'change_pct' => self::num($r['pChange'] ?? null), 'volume' => $r['volume'] ?? null, 'times_avg' => self::num($r['week1volChange'] ?? null),
+                    'turnover' => $r['turnover'] ?? null,
+                ])->values()->all(),
+            'value' => fn () => collect((array) ($this->get('api/live-analysis-most-active-securities', ['index' => 'value'])['data'] ?? []))->filter(fn ($r) => is_array($r) && isset($r['symbol']))
+                ->take($n)->map(fn ($r) => [
+                    'symbol' => (string) $r['symbol'], 'ltp' => self::num($r['lastPrice'] ?? null), 'change_pct' => self::num($r['pChange'] ?? null),
+                    'value_cr' => ($v = self::num($r['totalTradedValuecsv'] ?? null)) !== null ? round($v / 1e7, 2) : null,
+                ])->values()->all(),
+            'bands' => function () use ($n) {
+                $raw = $this->get('api/live-analysis-price-band-hitter');
+                $rows = fn ($side) => collect((array) ($raw[$side]['SecGtr20']['data'] ?? $raw[$side]['AllSec']['data'] ?? []))
+                    ->filter(fn ($r) => is_array($r) && isset($r['symbol']))->take($n)->map(fn ($r) => [
+                        'symbol' => (string) $r['symbol'], 'ltp' => self::num($r['ltp'] ?? null), 'change_pct' => self::num($r['pChange'] ?? null),
+                        'band' => self::num($r['priceBand'] ?? null),
+                    ])->values()->all();
+
+                return ['upper_count' => (int) ($raw['count']['UPPER'] ?? 0), 'lower_count' => (int) ($raw['count']['LOWER'] ?? 0),
+                    'upper' => $rows('upper'), 'lower' => $rows('lower')];
+            },
+        ], 'market activity');
+
+        return $out + ['exchange_time' => $out['high52']['time'] ?? null];
+    }
+
+    /** "1,335.89 Cr" / "24.06 L" / "5,000" (rupees) as crores. */
+    public static function crore(mixed $v): ?float
+    {
+        if (! is_string($v) || ! preg_match('/^\s*([\d,.]+)\s*(Cr|L|K)?\s*$/i', $v, $m)) {
+            return is_numeric($v) ? (float) $v / 1e7 : null;
+        }
+        $n = (float) str_replace(',', '', $m[1]);
+
+        return match (strtoupper($m[2] ?? '')) {
+            'CR' => $n, 'L' => $n / 100, 'K' => $n / 1e4, default => $n / 1e7,
+        };
+    }
+
+    /** Price up + OI up = long buildup, price down + OI up = short buildup, etc. Null when unknown. */
+    public static function buildup(?float $changePct, int $oiChange): ?string
+    {
+        if ($changePct === null || $oiChange === 0 || $changePct == 0.0) {
+            return null;
+        }
+
+        return match (true) {
+            $changePct > 0 && $oiChange > 0 => 'long_buildup',
+            $changePct < 0 && $oiChange > 0 => 'short_buildup',
+            $changePct > 0 => 'short_covering',
+            default => 'long_unwinding',
+        };
     }
 
     /**

@@ -12,7 +12,8 @@
         @endif
     @endforeach
 </div>
-<div class="sub-h">Contracts</div>
+<details class="more-in">
+<summary>{{ __('All contracts') }}</summary>
 <div class="table-wrap">
 <table class="data compact">
     <thead><tr><th>Contract</th><th class="n">Future</th><th class="n">Spot</th><th class="n">Premium</th><th class="n">Premium %</th><th class="n">OI</th></tr></thead>
@@ -32,3 +33,4 @@
     </tbody>
 </table>
 </div>
+</details>

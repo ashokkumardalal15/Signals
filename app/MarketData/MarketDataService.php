@@ -43,6 +43,12 @@ class MarketDataService
         return $out;
     }
 
+    /** Seconds a stored snapshot counts as fresh (slow-changing blocks may override). */
+    public function ttl(string $key): int
+    {
+        return (int) (config("market.cache_ttl_overrides.{$key}") ?? config('market.cache_ttl', 60));
+    }
+
     public function storedBlock(string $key): BlockResult
     {
         try {
@@ -52,7 +58,7 @@ class MarketDataService
 
             return new BlockResult($key, null, true, 'Database unavailable.');
         }
-        $fresh = $latest && $latest->captured_at->gt(now()->subSeconds((int) config('market.cache_ttl', 60)));
+        $fresh = $latest && $latest->captured_at->gt(now()->subSeconds($this->ttl($key)));
         $error = Cache::get($this->failureKey($key));
 
         return new BlockResult($key, $latest, ! $fresh && $error !== null, $error, needsRefresh: ! $fresh && $error === null);
@@ -69,7 +75,7 @@ class MarketDataService
             return new BlockResult($key, null, true, 'Database unavailable.');
         }
 
-        if ($latest && $latest->captured_at->gt(now()->subSeconds((int) config('market.cache_ttl', 60)))) {
+        if ($latest && $latest->captured_at->gt(now()->subSeconds($this->ttl($key)))) {
             return new BlockResult($key, $latest);
         }
 

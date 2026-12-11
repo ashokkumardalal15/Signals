@@ -1,4 +1,4 @@
-/* Market Signals service worker.
+/* Signals service worker.
  *
  * Present only so the app can be installed as a PWA. It intentionally has NO
  * fetch handler: it never intercepts or caches requests. So when the server is

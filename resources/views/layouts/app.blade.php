@@ -1,10 +1,10 @@
 <!DOCTYPE html>
-<html lang="{{ app()->getLocale() === 'hinglish' ? 'hi-Latn' : 'en' }}">
+<html lang="{{ ['hinglish' => 'hi-Latn', 'hi' => 'hi'][app()->getLocale()] ?? 'en' }}">
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
     <meta name="csrf-token" content="{{ csrf_token() }}">
-    <title>@yield('title', 'Dashboard') · Market Signals</title>
+    <title>@yield('title', 'Dashboard') · Signals</title>
     <meta name="theme-color" content="#1757ac">
     <meta name="description" content="Read-only pre-market analysis dashboard for NIFTY 50 and Bank NIFTY.">
     <link rel="manifest" href="{{ asset('manifest.webmanifest') }}">
@@ -28,12 +28,15 @@
 <header class="topbar">
     <a href="{{ route('dashboard') }}" class="brand">
         <span class="brand-mark">◆</span>
-        <span>Market Signals<small>{{ __('NIFTY · BANKNIFTY · read-only') }}</small></span>
+        <span>Signals<small>{{ __('NIFTY · BANKNIFTY · read-only') }}</small></span>
     </a>
     <nav class="nav">
         <a href="{{ route('dashboard') }}" @class(['active' => request()->routeIs('dashboard')])>Dashboard</a>
+        <a href="{{ route('watch') }}" @class(['active' => request()->routeIs('watch')])>{{ __('Next day') }}</a>
+        <a href="{{ route('results') }}" @class(['active' => request()->routeIs('results')])>{{ __('Results') }}</a>
         <a href="{{ route('journal.index') }}" @class(['active' => request()->routeIs('journal.*')])>Journal</a>
         <a href="{{ route('backtest') }}" @class(['active' => request()->routeIs('backtest')])>Backtest</a>
+        <a href="{{ route('news.index') }}" @class(['active' => request()->routeIs('news.*')])>{{ __('News') }}</a>
     </nav>
     <div class="spacer"></div>
     <div class="tools">
@@ -71,6 +74,10 @@
         }
     })();
 </script>
+@auth
+<script>window.SIG_POP = {!! json_encode(['url' => route('intraday'), 'noData' => __('No prices stored for this day.'), 'asExpected' => __('as expected'), 'against' => __('against'), 'session' => __('Prices on'), 'line' => __('grey line = pick-day close')], JSON_HEX_TAG | JSON_UNESCAPED_UNICODE) !!};</script>
+<script src="{{ asset('js/pop.js') }}?v={{ filemtime(public_path('js/pop.js')) }}" defer></script>
+@endauth
 @stack('scripts')
 </body>
 </html>

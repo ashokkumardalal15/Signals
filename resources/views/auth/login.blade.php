@@ -4,7 +4,7 @@
 @section('content')
 <div class="card auth-card">
     <div class="card-body">
-        <div style="display:flex;justify-content:space-between;align-items:center;gap:12px"><span class="brand"><span class="brand-mark">◆</span><span>Market Signals<small>{{ __('NIFTY · BANKNIFTY · read-only') }}</small></span></span>@include('partials.lang-switch')</div>
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:12px"><span class="brand"><span class="brand-mark">◆</span><span>Signals<small>{{ __('NIFTY · BANKNIFTY · read-only') }}</small></span></span>@include('partials.lang-switch')</div>
         <h1>{{ __('Sign in') }}</h1>
         <p>{{ __('Private dashboard. Information only.') }}</p>
         @if ($errors->any())

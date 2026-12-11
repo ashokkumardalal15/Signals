@@ -49,6 +49,17 @@ class TradingCalendar
     }
 
     /** Trading day and inside the intraday window (inclusive), evaluated at call time. */
+    /** The next NSE trading day after the given date (default: today, IST). */
+    public static function nextTradingDay(?CarbonInterface $after = null): CarbonInterface
+    {
+        $d = ($after ?? now(config('market.timezone')))->copy()->startOfDay()->addDay();
+        for ($i = 0; $i < 15 && ! self::isTradingDay($d); $i++) {
+            $d = $d->addDay();
+        }
+
+        return $d;
+    }
+
     public static function isIntradayWindow(?CarbonInterface $at = null): bool
     {
         $at = ($at ?? now())->copy()->setTimezone(config('market.timezone'));

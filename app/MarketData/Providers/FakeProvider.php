@@ -84,6 +84,31 @@ class FakeProvider implements MarketDataProvider
                 $this->quote('GC=F', 'Gold ($/oz)', $j(4210, 0.5), 4198),
                 $this->quote('^TNX', 'US 10Y Yield (%)', $j(4.12, 1), 4.15),
             ]],
+            'movers' => $this->movers($time),
+            'oi_buildup' => $this->oiBuildup($time),
+            'events' => [
+                'upcoming' => [
+                    ['symbol' => 'INFY', 'company' => 'Infosys Limited', 'purpose' => 'Financial Results', 'date' => \App\MarketData\TradingCalendar::nextTradingDay()->format('d-M-Y')],
+                    ['symbol' => 'PFOCUS', 'company' => 'Prime Focus Limited', 'purpose' => 'Bonus', 'date' => now()->addDays(5)->format('d-M-Y')],
+                ],
+                'actions' => [['symbol' => 'PATANJALI', 'company' => 'Patanjali Foods Limited', 'purpose' => 'Interim Dividend - Rs 1.25 Per Share', 'date' => now()->format('d-M-Y'), 'record_date' => null]],
+                'partial_errors' => [], 'exchange_time' => $time,
+            ],
+            'deals' => [
+                'bulk' => ['count' => 2, 'top' => [['symbol' => 'MPHASIS', 'name' => 'MphasiS Limited', 'client' => 'BCP TOPCO IX PTE. LTD.', 'side' => 'SELL', 'qty' => 22630244, 'price' => 2450.1, 'value_cr' => 5544.64]]],
+                'block' => ['count' => 1, 'top' => [['symbol' => 'ENCUBE', 'name' => 'Encube', 'client' => 'XYZ FUND', 'side' => 'BUY', 'qty' => 906268, 'price' => 970.29, 'value_cr' => 87.93]]],
+                'short' => ['count' => 1, 'top' => [['symbol' => 'SAIL', 'name' => 'SAIL', 'client' => null, 'side' => null, 'qty' => 757522, 'price' => null, 'value_cr' => null]]],
+                'date' => now()->subDay()->format('d-M-Y'), 'exchange_time' => now()->subDay()->format('d-M-Y'),
+            ],
+            'activity' => [
+                'breadth' => ['advances' => 1574, 'declines' => 1973, 'unchanged' => 119, 'total' => 3666],
+                'high52' => ['count' => 72, 'top' => [['symbol' => 'AARTIDRUGS', 'company' => 'Aarti Drugs', 'ltp' => 542.6, 'change_pct' => 1.65, 'level' => 556.15]], 'time' => $time],
+                'low52' => ['count' => 115, 'top' => [['symbol' => 'LOWCO', 'company' => 'Low Co', 'ltp' => 50.1, 'change_pct' => -3.2, 'level' => 49.5]], 'time' => $time],
+                'volume' => [['symbol' => 'BANCOINDIA', 'company' => 'Banco Products', 'ltp' => 801.7, 'change_pct' => 15.26, 'volume' => '170.08 L', 'times_avg' => 101.4, 'turnover' => '1,335.89 Cr']],
+                'value' => [['symbol' => 'SWIGGY', 'ltp' => 216.3, 'change_pct' => 12.2, 'value_cr' => 4355.55]],
+                'bands' => ['upper_count' => 62, 'lower_count' => 77, 'upper' => [['symbol' => 'EMUDHRA', 'ltp' => 561.9, 'change_pct' => 4.46, 'band' => 5.0]], 'lower' => []],
+                'partial_errors' => [], 'exchange_time' => $time,
+            ],
             default => [],
         };
     }
@@ -125,6 +150,56 @@ class FakeProvider implements MarketDataProvider
         }
 
         return OptionChainSummary::build($symbol, $expiry, $spot, $rows, (int) config('market.nse.strikes_around_atm', 8), $time);
+    }
+
+    protected function movers(string $time): array
+    {
+        $row = fn (string $sym, float $pct, float $prev) => ['symbol' => $sym, 'ltp' => round($prev * (1 + $pct / 100), 2), 'prev_close' => $prev,
+            'open' => $prev, 'high' => round($prev * (1 + max($pct, 0.2) / 100), 2), 'low' => round($prev * (1 + min($pct, -0.2) / 100), 2),
+            'change_pct' => $pct, 'turnover' => '120.50 Cr', 'ca_ex_date' => null, 'ca_purpose' => null];
+        $g = ['RELIANCE' => 2.4, 'INFY' => 1.9, 'TCS' => 1.5, 'ITC' => 1.1, 'LT' => 0.8];
+        $l = ['DRREDDY' => -2.7, 'CIPLA' => -1.6, 'TITAN' => -1.2, 'MARUTI' => -0.9, 'NTPC' => -0.4];
+        $bg = ['AXISBANK' => 1.7, 'SBIN' => 1.2, 'HDFCBANK' => 0.6];
+        $bl = ['KOTAKBANK' => -1.1, 'INDUSINDBK' => -0.7];
+        $mk = fn (array $a) => collect($a)->map(fn ($p, $s) => $row($s, $p, 1000 + crc32($s) % 3000))->values()->all();
+        $out = ['nifty' => ['gainers' => $mk($g), 'losers' => $mk($l)], 'banknifty' => ['gainers' => $mk($bg), 'losers' => $mk($bl)],
+            'fno' => ['gainers' => $mk($g + $bg), 'losers' => $mk($l + $bl)], 'exchange_time' => $time];
+        $out['nifty']['gainers'][0]['ca_ex_date'] = now()->addDay()->format('d-M-Y');
+        $out['nifty']['gainers'][0]['ca_purpose'] = 'Dividend - Rs 5 Per Share';
+
+        return $out;
+    }
+
+    protected function oiBuildup(string $time): array
+    {
+        $s = fn (string $sym, ?float $pct, int $chg, float $chgPct) => ['symbol' => $sym, 'price' => 1000.0 + crc32($sym) % 3000, 'change_pct' => $pct,
+            'oi' => 50000, 'oi_change' => $chg, 'oi_change_pct' => $chgPct, 'buildup' => NseProvider::buildup($pct, $chg)];
+        $o = fn (string $sym, float $k, string $t, float $pct, int $chg) => ['symbol' => $sym, 'expiry' => '15-Dec-2026', 'strike' => $k, 'type' => $t,
+            'ltp' => 120.5, 'change_pct' => $pct, 'oi' => 140000, 'oi_change' => $chg, 'oi_change_pct' => round($chg / 1400, 2), 'volume' => 500000,
+            'underlying' => 25680.0, 'buildup' => NseProvider::buildup($pct, $chg)];
+        $options = [];
+        foreach (['NIFTY' => 25700, 'BANKNIFTY' => 63600] as $sym => $atm) {
+            $options[$sym] = [
+                'long_buildup' => [$o($sym, $atm + 100, 'CE', 12.5, 35000)],
+                'short_buildup' => [$o($sym, $atm - 100, 'PE', -18.2, 42000)],
+                'short_covering' => [$o($sym, $atm, 'PE', 6.1, -21000)],
+                'long_unwinding' => [$o($sym, $atm + 300, 'CE', -40.3, -30000)],
+            ];
+        }
+
+        $classified = [$s('RELIANCE', 2.4, 9000, 18.5), $s('DRREDDY', -2.7, 7000, 14.2), $s('INFY', 1.9, -6000, -11.4),
+            $s('TITAN', -1.2, -3000, -6.3), $s('AXISBANK', 1.7, 3000, 6.2), $s('CIPLA', -1.6, 2500, 5.1), $s('ITC', 0.2, 2000, 4.0)];
+
+        return [
+            'classified' => $classified,
+            'prices' => collect($classified)->mapWithKeys(fn ($r) => [$r['symbol'] => $r['price']])->all() + ['PIIND' => 1390.0],
+            'oi_up' => [$s('RELIANCE', 2.4, 9000, 18.5), $s('DRREDDY', -2.7, 7000, 14.2), $s('PIIND', null, 4000, 9.1)],
+            'oi_down' => [$s('INFY', 1.9, -6000, -11.4), $s('TITAN', -1.2, -3000, -6.3)],
+            'counts' => ['long_buildup' => 1, 'short_buildup' => 1, 'short_covering' => 1, 'long_unwinding' => 1],
+            'stocks_total' => 5,
+            'options' => $options,
+            'exchange_time' => $time,
+        ];
     }
 
     protected function quote(string $sym, string $name, float $price, float $prev): array

@@ -25,6 +25,8 @@
     <div class="legend"><span><i class="lc"></i>Calls {{ round($callShare, 1) }}%</span><span><i class="lp"></i>Puts {{ round(100 - $callShare, 1) }}%</span><span class="muted">{{ __('OI in contracts') }}</span></div>
 </div>
 
+<details class="more-in">
+<summary>{{ __('OI change and open interest by strike') }}</summary>
 <div class="sub-h">{{ __('OI change') }}</div>
 <div class="table-wrap">
 <table class="data compact">
@@ -68,3 +70,4 @@
 </table>
 </div>
 <div class="legend"><span><i class="lc"></i>Call OI</span><span><i class="lp"></i>Put OI</span><span class="muted">{{ __('Δ OI = change since previous close (exchange)') }}</span></div>
+</details>
